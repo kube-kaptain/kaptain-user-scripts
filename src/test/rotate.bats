@@ -429,6 +429,8 @@ encrypt_fixtures_uncommitted() {
     skip "age/age-keygen not installed"
   fi
 
+  # Starts from a classic X25519 key on purpose: rotation is how a repo
+  # encrypted before the default changed moves to a post-quantum key
   AGE_KEY=$(age-keygen 2>/dev/null | grep '^AGE-SECRET-KEY-')
   encrypt_fixtures age "${AGE_KEY}"
 
@@ -437,14 +439,15 @@ encrypt_fixtures_uncommitted() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"Key rotation complete"* ]]
 
-  # New key file written
+  # New key file written, and it is a hybrid post-quantum identity
   [ -f "${TEST_BASE}/age-rotated.key" ]
   local new_key
   new_key=$(<"${TEST_BASE}/age-rotated.key")
-  [[ "${new_key}" == AGE-SECRET-KEY-* ]]
+  [[ "${new_key}" == AGE-SECRET-KEY-PQ-1* ]]
 
-  # Encrypted files exist
+  # Encrypted files exist, re-encrypted to the hybrid recipient
   [ "$(count_files "${TEST_DIR}" "*.age")" -eq 3 ]
+  grep -aq '^-> mlkem768x25519 ' "${TEST_DIR}/secret1.age"
 
   # Decrypt with new key
   echo "${new_key}" | "${SCRIPTS_DIR}/kaptain-decrypt-age" --dir "${TEST_DIR}"
