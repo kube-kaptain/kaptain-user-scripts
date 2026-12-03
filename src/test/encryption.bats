@@ -136,13 +136,37 @@ teardown() {
   [[ "$output" =~ [0-9a-f]{40} ]]
 }
 
-@test "kaptain-keygen: age type generates AGE-SECRET-KEY" {
+@test "kaptain-keygen: age type generates a post-quantum AGE-SECRET-KEY-PQ" {
   if ! command -v age-keygen &> /dev/null; then
     skip "age-keygen not installed"
   fi
   run "${SCRIPTS_DIR}/kaptain-keygen" --type age
   [ "$status" -eq 0 ]
-  [[ "$output" == *"AGE-SECRET-KEY-"* ]]
+  # Hybrid ML-KEM-768 + X25519 identities carry the PQ marker. A classic
+  # X25519 identity (AGE-SECRET-KEY-1...) here means -pq was dropped.
+  [[ "$output" == *"AGE-SECRET-KEY-PQ-1"* ]]
+}
+
+@test "kaptain-keygen: age too old for post-quantum keys fails with a clear error" {
+  mock_dir="${TEST_DIR}/old-age-bin"
+  mkdir -p "${mock_dir}"
+  cat > "${mock_dir}/age-keygen" << 'EOF'
+#!/usr/bin/env bash
+# Behaves like age-keygen before 1.3.0: no -pq flag, classic keys only
+if [[ "${1:-}" == "-pq" ]]; then
+  echo "flag provided but not defined: -pq" >&2
+  exit 2
+fi
+echo "AGE-SECRET-KEY-1CLASSICONLY"
+EOF
+  chmod +x "${mock_dir}/age-keygen"
+
+  run bash -c "PATH='${mock_dir}:${PATH}' '${SCRIPTS_DIR}/kaptain-keygen' --type age"
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"age 1.3.0 or later is required"* ]]
+  # Must not quietly hand out the classic key the old binary can still make
+  [[ "$output" != *"AGE-SECRET-KEY-"* ]]
 }
 
 # kaptain-encryption-check-ignores tests

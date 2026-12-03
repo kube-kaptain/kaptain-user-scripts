@@ -303,6 +303,53 @@ count_files() {
   ! grep -qE 'kaptain-tmp|identity_file' "${SCRIPTS_DIR}/kaptain-decrypt-age"
 }
 
+@test "age: post-quantum key from kaptain-keygen round-trips" {
+  if ! command -v age &> /dev/null || ! command -v age-keygen &> /dev/null; then
+    skip "age/age-keygen not installed"
+  fi
+
+  local key_file="${OUTPUT_SUB_PATH}/test/encryption-functional/post-quantum.key"
+  "${SCRIPTS_DIR}/kaptain-keygen" --type age --output "${key_file}"
+
+  "${SCRIPTS_DIR}/kaptain-encrypt-age" --dir "${TEST_DIR}" --key-file "${key_file}"
+
+  [ "$(count_files "${TEST_DIR}" "*.age")" -eq 3 ]
+
+  # The recipient stanza names the key exchange, so this is what proves the
+  # file is hybrid ML-KEM-768 + X25519 rather than plain X25519
+  grep -aq '^-> mlkem768x25519 ' "${TEST_DIR}/secret1.age"
+
+  find "${TEST_DIR}" -name "*.raw" -delete
+
+  "${SCRIPTS_DIR}/kaptain-decrypt-age" --dir "${TEST_DIR}" --key-file "${key_file}"
+
+  [ "$(count_files "${TEST_DIR}" "*.txt")" -eq 3 ]
+  grep -q "test-secret-value-one" "${TEST_DIR}/secret1.txt"
+}
+
+@test "age: post-quantum key is rejected against existing classic files" {
+  if ! command -v age &> /dev/null || ! command -v age-keygen &> /dev/null; then
+    skip "age/age-keygen not installed"
+  fi
+
+  # A directory encrypted before the default changed, with a classic X25519 key
+  AGE_KEY_CLASSIC=$(age-keygen 2>/dev/null | grep '^AGE-SECRET-KEY-')
+  echo "${AGE_KEY_CLASSIC}" | "${SCRIPTS_DIR}/kaptain-encrypt-age" --dir "${TEST_DIR}"
+
+  echo "new-secret" > "${TEST_DIR}/new-secret.raw"
+
+  # A fresh key must not be able to add files beside them: that would leave one
+  # directory needing two keys. Moving to the new key is what rotation is for.
+  local key_file="${OUTPUT_SUB_PATH}/test/encryption-functional/post-quantum.key"
+  "${SCRIPTS_DIR}/kaptain-keygen" --type age --output "${key_file}"
+
+  run "${SCRIPTS_DIR}/kaptain-encrypt-age" --dir "${TEST_DIR}" --key-file "${key_file}"
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Key does not match"* ]]
+  [ ! -f "${TEST_DIR}/new-secret.age" ]
+}
+
 # =============================================================================
 # Router auto-detection tests
 # =============================================================================
